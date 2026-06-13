@@ -21,6 +21,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "rest_framework.authtoken",
     "expenses",
 ]
 
@@ -84,4 +85,25 @@ REST_FRAMEWORK = {
         "rest_framework.renderers.JSONRenderer",
         "rest_framework.renderers.BrowsableAPIRenderer",
     ],
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.TokenAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
+    ],
 }
+
+# --- Currency conversion feature ---
+# Currency every summary/total is reported in.
+BASE_CURRENCY = os.getenv("BASE_CURRENCY", "USD").upper()
+# Exchange-rate provider base URL. Defaults to the keyless open.er-api.com.
+EXCHANGE_RATE_API_URL = os.getenv(
+    "EXCHANGE_RATE_API_URL", "https://open.er-api.com/v6/latest"
+)
+# Optional API key (only needed by providers that require one, e.g. exchangerate.host).
+EXCHANGE_RATE_API_KEY = os.getenv("EXCHANGE_RATE_API_KEY", "")
+
+# --- Budget threshold bot alerts feature ---
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+BOT_CHAT_ID = os.getenv("BOT_CHAT_ID", "")

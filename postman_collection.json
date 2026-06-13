@@ -1,16 +1,89 @@
 {
   "info": {
     "name": "Expense Tracker API",
-    "description": "Collection covering all endpoints of the Expense Tracker API.",
+    "description": "Collection covering all endpoints of the Expense Tracker API, including token authentication, currency conversion and budget bot alerts.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    {
-      "key": "base_url",
-      "value": "http://127.0.0.1:8000"
-    }
+    { "key": "base_url", "value": "http://127.0.0.1:8000" },
+    { "key": "token", "value": "" }
   ],
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      { "key": "key", "value": "Authorization" },
+      { "key": "value", "value": "Token {{token}}" },
+      { "key": "in", "value": "header" }
+    ]
+  },
   "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"alice\",\n  \"email\": \"alice@example.com\",\n  \"password\": \"Sup3rSecret!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/register/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "register", ""]
+            },
+            "description": "Creates a user and returns an auth token. Token is saved to the {{token}} collection variable."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('token', pm.response.json().token);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"alice\",\n  \"password\": \"Sup3rSecret!\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "login", ""]
+            },
+            "description": "Returns an auth token for valid credentials. Token is saved to the {{token}} collection variable."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  pm.collectionVariables.set('token', pm.response.json().token);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
     {
       "name": "List Categories",
       "request": {
@@ -21,16 +94,14 @@
           "host": ["{{base_url}}"],
           "path": ["api", "categories", ""]
         },
-        "description": "Returns all categories."
+        "description": "Returns the authenticated user's categories."
       }
     },
     {
       "name": "Create Category",
       "request": {
         "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
           "raw": "{\n  \"name\": \"Groceries\",\n  \"description\": \"Food and household supplies\"\n}"
@@ -40,7 +111,54 @@
           "host": ["{{base_url}}"],
           "path": ["api", "categories", ""]
         },
-        "description": "Creates a new category."
+        "description": "Creates a category owned by the authenticated user."
+      }
+    },
+    {
+      "name": "Create Category (with monthly budget)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Dining\",\n  \"description\": \"Restaurants and takeout\",\n  \"monthly_limit\": \"200.00\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/categories/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "categories", ""]
+        },
+        "description": "Bot alerts feature: creates a category with a monthly spending limit (in BASE_CURRENCY). Crossing it triggers a bot alert."
+      }
+    },
+    {
+      "name": "Update Category (set/raise budget)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"monthly_limit\": \"250.00\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/categories/1/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "categories", "1", ""]
+        },
+        "description": "Partially updates a category, e.g. to set or change its monthly_limit."
+      }
+    },
+    {
+      "name": "Delete Category",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/categories/1/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "categories", "1", ""]
+        },
+        "description": "Deletes a category owned by the authenticated user."
       }
     },
     {
@@ -57,16 +175,14 @@
             { "key": "end_date", "value": "2026-12-31" }
           ]
         },
-        "description": "Lists all expenses. Optionally filter by start_date and end_date (YYYY-MM-DD)."
+        "description": "Lists the user's expenses. Optionally filter by start_date and end_date (YYYY-MM-DD, both inclusive)."
       }
     },
     {
       "name": "Create Expense",
       "request": {
         "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
           "raw": "{\n  \"title\": \"Weekly shop\",\n  \"amount\": \"54.20\",\n  \"category\": 1,\n  \"date\": \"2026-06-09\",\n  \"notes\": \"Supermarket run\"\n}"
@@ -76,7 +192,24 @@
           "host": ["{{base_url}}"],
           "path": ["api", "expenses", ""]
         },
-        "description": "Creates a new expense."
+        "description": "Creates an expense. currency defaults to BASE_CURRENCY when omitted."
+      }
+    },
+    {
+      "name": "Create Expense (with currency)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Hotel in Paris\",\n  \"amount\": \"120.00\",\n  \"currency\": \"EUR\",\n  \"category\": 1,\n  \"date\": \"2026-06-09\",\n  \"notes\": \"Two nights\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/expenses/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "expenses", ""]
+        },
+        "description": "Currency conversion feature: records an expense in a non-base currency. The summary endpoint converts it to BASE_CURRENCY."
       }
     },
     {
@@ -89,26 +222,24 @@
           "host": ["{{base_url}}"],
           "path": ["api", "expenses", "1", ""]
         },
-        "description": "Retrieves a single expense by id."
+        "description": "Retrieves a single expense owned by the user."
       }
     },
     {
       "name": "Update Expense",
       "request": {
         "method": "PUT",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"title\": \"Weekly shop (updated)\",\n  \"amount\": \"60.00\",\n  \"category\": 1,\n  \"date\": \"2026-06-09\",\n  \"notes\": \"Adjusted total\"\n}"
+          "raw": "{\n  \"title\": \"Weekly shop (updated)\",\n  \"amount\": \"60.00\",\n  \"currency\": \"USD\",\n  \"category\": 1,\n  \"date\": \"2026-06-09\",\n  \"notes\": \"Adjusted total\"\n}"
         },
         "url": {
           "raw": "{{base_url}}/api/expenses/1/",
           "host": ["{{base_url}}"],
           "path": ["api", "expenses", "1", ""]
         },
-        "description": "Updates an existing expense by id."
+        "description": "Replaces an existing expense. Re-checks the category budget."
       }
     },
     {
@@ -121,7 +252,7 @@
           "host": ["{{base_url}}"],
           "path": ["api", "expenses", "1", ""]
         },
-        "description": "Deletes an expense by id."
+        "description": "Deletes an expense owned by the user."
       }
     },
     {
@@ -134,45 +265,45 @@
           "host": ["{{base_url}}"],
           "path": ["api", "expenses", "summary", ""]
         },
-        "description": "Returns the total amount spent per category, converted to BASE_CURRENCY (Currency conversion feature)."
+        "description": "Returns the total spent per category, converted to BASE_CURRENCY with a per-currency breakdown (Currency conversion feature)."
       }
     },
     {
-      "name": "Create Category (with monthly budget)",
+      "name": "Search / Filter Expenses",
       "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"name\": \"Dining\",\n  \"description\": \"Restaurants and takeout\",\n  \"monthly_limit\": \"200.00\"\n}"
-        },
+        "method": "GET",
+        "header": [],
         "url": {
-          "raw": "{{base_url}}/api/categories/",
+          "raw": "{{base_url}}/api/expenses/?search=lunch&category=1&currency=EUR&min_amount=10&max_amount=100&ordering=-amount",
           "host": ["{{base_url}}"],
-          "path": ["api", "categories", ""]
+          "path": ["api", "expenses", ""],
+          "query": [
+            { "key": "search", "value": "lunch", "description": "case-insensitive match on title or notes" },
+            { "key": "category", "value": "1", "description": "category id" },
+            { "key": "currency", "value": "EUR", "description": "ISO currency code" },
+            { "key": "min_amount", "value": "10" },
+            { "key": "max_amount", "value": "100" },
+            { "key": "ordering", "value": "-amount", "description": "date|-date|amount|-amount|title|-title" }
+          ]
         },
-        "description": "Bot alerts feature: creates a category with a monthly spending limit. Crossing it triggers a bot alert."
+        "description": "Optional feature — search/filtering. All params are optional and combine with AND. Invalid values return 400."
       }
     },
     {
-      "name": "Create Expense (with currency)",
+      "name": "Export Expenses (CSV)",
       "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"title\": \"Hotel in Paris\",\n  \"amount\": \"120.00\",\n  \"currency\": \"EUR\",\n  \"category\": 1,\n  \"date\": \"2026-06-09\",\n  \"notes\": \"Two nights\"\n}"
-        },
+        "method": "GET",
+        "header": [],
         "url": {
-          "raw": "{{base_url}}/api/expenses/",
+          "raw": "{{base_url}}/api/expenses/export/?start_date=2026-01-01&end_date=2026-12-31",
           "host": ["{{base_url}}"],
-          "path": ["api", "expenses", ""]
+          "path": ["api", "expenses", "export", ""],
+          "query": [
+            { "key": "start_date", "value": "2026-01-01" },
+            { "key": "end_date", "value": "2026-12-31" }
+          ]
         },
-        "description": "Currency conversion feature: creates an expense in a non-base currency. The summary endpoint converts it to BASE_CURRENCY."
+        "description": "Optional feature — CSV export. Returns a downloadable text/csv file of the user's expenses, honouring the same filters as the list endpoint. In Postman use 'Send and Download'."
       }
     }
   ]

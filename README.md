@@ -233,3 +233,224 @@ Submit: GitHub repo URL · updated Postman collection · updated README
 Commit quality · bug-fix correctness (no regressions) · feature design ·
 Postman completeness · code readability · REST conventions (status codes,
 response shape).
+
+---
+
+## My Features
+
+All endpoints require authentication (token or session) except registration and
+login. Send the token as `Authorization: Token <key>`.
+
+### Authentication
+
+**Overview.** Users register and log in to receive an auth token. Every category
+and expense is owned by and scoped to the authenticated user; all data endpoints
+are protected.
+
+**Design decisions.**
+- DRF **Token authentication** (stateless, ideal for API clients) plus
+  **Session authentication** so the browsable API still works.
+- Global `DEFAULT_PERMISSION_CLASSES = [IsAuthenticated]` — deny-by-default, so a
+  missing decorator can't accidentally expose data; public endpoints opt out with
+  `AllowAny`.
+- Ownership enforced at the **queryset** level (`.filter(owner=request.user)`).
+  Accessing another user's object returns **404** (we don't reveal that the id
+  exists).
+- Category names are unique **per user** (composite `UniqueConstraint(owner, name)`)
+  instead of globally, so two users can both have a "Food" category.
+
+**API changes.**
+| Method | Endpoint | Body |
+|--------|----------|------|
+| POST | `/api/auth/register/` | `{username, email?, password}` → `{token, user}` |
+| POST | `/api/auth/login/` | `{username, password}` → `{token, user_id, username}` |
+
+```jsonc
+// POST /api/auth/register/
+{ "username": "alice", "email": "alice@example.com", "password": "Sup3rSecret!" }
+
+// 201 Created
+{ "token": "9c1f…", "user": { "id": 1, "username": "alice", "email": "alice@example.com" } }
+```
+
+**Assumptions / known limits.** Passwords are validated by Django's validators and
+hashed via `create_user`. Tokens don't expire (could add expiring tokens/JWT and a
+logout endpoint).
+
+### Currency conversion
+
+**Overview.** Expenses can be recorded in any ISO-4217 currency; the summary
+endpoint reports each category's total in `BASE_CURRENCY` using live rates.
+
+**Design decisions.**
+- New `Expense.currency` field (3-letter ISO, default `USD`); `amount` stays in
+  that currency.
+- A small service (`expenses/services/currency.py`) fetches `1 base → X foreign`
+  rates and caches them **in-process for 1 hour**, so the summary endpoint makes at
+  most one upstream call regardless of how many expenses/currencies it covers.
+- Default provider is the **keyless `open.er-api.com`**; the client also supports
+  `?base=`-style providers (e.g. `exchangerate.host`) via `EXCHANGE_RATE_API_KEY`.
+- All money uses `Decimal` (never floats), rounded half-up to 2 dp.
+- Graceful degradation: if rates are unavailable the endpoint still responds with
+  `rates_available: false` and raw amounts instead of erroring.
+
+**API changes.** `currency` accepted on create/update; `GET /api/expenses/summary/`
+returns converted totals with a per-currency breakdown.
+
+```jsonc
+// POST /api/expenses/
+{ "title": "Hotel in Paris", "amount": "120.00", "currency": "EUR", "category": 1, "date": "2026-06-09" }
+```
+```jsonc
+// GET /api/expenses/summary/   (BASE_CURRENCY = USD)
+{
+  "base_currency": "USD",
+  "as_of": "2026-06-13",
+  "rates_available": true,
+  "categories": [
+    {
+      "category": "Travel",
+      "total": "129.60",
+      "rate": "1.0800",
+      "breakdown": [
+        { "currency": "EUR", "original_total": "120.00", "converted_total": "129.60", "rate": "1.0800" }
+      ]
+    }
+  ]
+}
+```
+
+**Assumptions / known limits.** Rates are cached up to 1h (acceptable for
+reporting). The in-process cache isn't shared across worker processes — a shared
+cache (Redis) would fix that in production.
+
+### Budget threshold bot alerts
+
+**Overview.** Each category can have a monthly limit. When a created/updated
+expense pushes the category's month-to-date total over that limit, a Telegram alert
+is sent — **off the request path**.
+
+**Design decisions.**
+- New `Category.monthly_limit` (in `BASE_CURRENCY`; null = no alerting).
+- The check runs on a **daemon thread** so the API responds immediately (the alert
+  never blocks or breaks the request).
+- **Crossing detection** so we alert exactly once: fire only when
+  `total_before <= limit < total_after`, where `total_after` is the month-to-date
+  total (converted to base currency) including the new expense.
+- Delivery via the Telegram Bot API; `BOT_TOKEN` / `BOT_CHAT_ID` come from `.env`.
+
+**API changes.** `monthly_limit` accepted on category create/update; alert fires as
+a side effect of expense create/update (response is unchanged).
+
+```jsonc
+// POST /api/categories/
+{ "name": "Dining", "monthly_limit": "200.00" }
+```
+```text
+Bot message delivered to BOT_CHAT_ID:
+
+⚠️ Budget alert: "Dining" is over its monthly limit.
+Spent 215.00 / 200.00 USD for June 2026.
+```
+
+**Proof of delivery (screenshot).**
+
+![Telegram budget alert — Groceries over monthly limit](docs/budget-alert.png)
+
+**Assumptions / known limits.** Month boundary uses the expense's `date`. A daemon
+thread has no retry/durability — production would use Celery/RQ with a broker.
+
+### Optional feature 1 — Expense search & filtering
+
+**Overview.** The expense list endpoint accepts optional query params that combine
+with AND for flexible searching.
+
+**Design decisions.** Filtering logic lives in one helper (`_filtered_expenses`)
+reused by both list and CSV export, so behaviour stays identical. Invalid input
+returns **400** with a field-specific message.
+
+**API changes.** `GET /api/expenses/` now accepts:
+
+| Param | Meaning |
+|-------|---------|
+| `search` | case-insensitive match on `title` or `notes` |
+| `category` | category id (integer) |
+| `currency` | ISO currency code |
+| `min_amount`, `max_amount` | numeric amount bounds |
+| `start_date`, `end_date` | inclusive date range (YYYY-MM-DD) |
+| `ordering` | one of `date,-date,amount,-amount,title,-title` (default `-date`) |
+
+```text
+GET /api/expenses/?search=lunch&category=1&min_amount=10&max_amount=100&ordering=-amount
+```
+
+**Assumptions / known limits.** `search` uses `icontains` (fine for SQLite/dev;
+full-text search would scale better). Bad numbers/ids/ordering → 400.
+
+### Optional feature 2 — CSV export
+
+**Overview.** Download the user's expenses as a CSV file, honouring the same
+filters as the list endpoint.
+
+**Design decisions.** Returns a streamed `text/csv` `HttpResponse` with a
+`Content-Disposition: attachment` header. Cells are sanitised against spreadsheet
+**formula injection** (values starting with `= + - @` are prefixed with `'`).
+
+**API changes.** New `GET /api/expenses/export/` (accepts all the search/filter
+params above).
+
+```text
+GET /api/expenses/export/?category=1
+-> 200 OK, text/csv
+
+id,title,amount,currency,category,date,notes
+3,Lunch,45.00,EUR,Food,2026-06-10,team lunch
+1,Coffee beans,12.50,USD,Food,2026-06-01,arabica
+```
+
+**Assumptions / known limits.** Exports all matching rows in one response (no
+pagination); for very large datasets a streaming/background export would be better.
+
+---
+
+## Bugs Found and Fixed
+
+> Commit hashes are filled in after each fix is committed on its own
+> `fix/<bug-name>` branch (the repo default branch is `trunk`). Replace the
+> `<commit>` placeholders with the real short hashes before submitting.
+
+### Bug 1 — Wrong serializer field name
+- **Description.** Every expense request failed with a server error.
+- **Root cause.** `ExpenseSerializer.Meta.fields` listed `"catgory"` (typo); DRF
+  could not map it to the model field, raising at runtime.
+- **Fix.** Renamed to `"category"` in `expenses/serializers.py`.
+- **Commit.** `fix/serializer-field-typo` — `<commit>`
+
+### Bug 2 — Typo'd variable on expense create
+- **Description.** `POST /api/expenses/` raised `NameError`.
+- **Root cause.** The success response referenced `serialzer.data` (misspelled).
+- **Fix.** `serialzer` → `serializer` in `expenses/views.py`.
+- **Commit.** `fix/expense-create-nameerror` — `<commit>`
+
+### Bug 3 — Missing `Sum` import in summary
+- **Description.** `GET /api/expenses/summary/` returned 500.
+- **Root cause.** `Sum` was used in `.annotate()` but never imported.
+- **Fix.** Added `from django.db.models import Sum` (the summary was later
+  reworked for currency conversion, which keeps aggregation explicit).
+- **Commit.** `fix/summary-missing-import` — `<commit>`
+
+### Bug 4 — `start_date` filter not inclusive
+- **Description.** Filtering by `start_date` excluded expenses on that exact day,
+  contradicting the documented inclusive behaviour.
+- **Root cause.** Used `date__gt` instead of `date__gte`.
+- **Fix.** Changed to `date__gte` in `expenses/views.py`.
+- **Commit.** `fix/start-date-inclusive` — `<commit>`
+
+### Bug 5 — Summary route shadowed by detail route
+- **Description.** `/api/expenses/summary/` hit the expense-detail view and failed.
+- **Root cause.** `expenses/<pk>/` was declared **before** `expenses/summary/`, so
+  Django matched `summary` as `pk="summary"`. URLConf resolves top-to-bottom and
+  returns the first match.
+- **Fix.** Moved `summary/` above the detail route and tightened the detail
+  pattern to `<int:pk>` in `expenses/urls.py`.
+- **Commit.** `fix/summary-url-order` — `<commit>`
